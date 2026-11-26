@@ -94,4 +94,4 @@ Developed by **Harshit Singh Rathore**
 
 - LinkedIn: https://www.linkedin.com/in/harshit-singh-rathore-6a5395154/
 - GitHub: https://github.com/rathoreharshit1
-- Project (sample address, to be replaced): https://github.com/rathoreharshit1/sluice
+- Project: https://github.com/rathoreharshit1/sluice
