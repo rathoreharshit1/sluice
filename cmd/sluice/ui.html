@@ -1,0 +1,265 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SLUICE</title>
+<style>
+:root { --bg:#000; --fg:#4dff4d; --dim:#7bd97b; --warn:#ffc233; --bad:#ff6b6b; --line:#3fcf3f; }
+* { box-sizing: border-box; border-radius: 0; }
+html, body { margin: 0; background: var(--bg); color: var(--fg); }
+body { font: 18px/1.5 "Courier New", Consolas, monospace; padding: 22px; max-width: 1020px; margin: 0 auto; }
+h1 { font-size: 28px; margin: 0 0 4px; letter-spacing: 2px; }
+h2 { font-size: 20px; margin: 24px 0 8px; border-bottom: 1px dashed var(--line); padding-bottom: 2px; }
+.dim { color: var(--dim); }
+.warn { color: var(--warn); }
+.bad { color: var(--bad); }
+.bar { border: 2px solid var(--line); padding: 12px 14px; margin-bottom: 10px; }
+nav { margin: 14px 0; }
+button, select, textarea, input { font: inherit; color: var(--fg); background: var(--bg); border: 1px solid var(--fg); }
+button { padding: 5px 14px; cursor: pointer; margin: 3px 6px 3px 0; border-width: 2px; font-weight: bold; }
+button:hover, button:focus, button.on { background: var(--fg); color: var(--bg); outline: none; }
+button:disabled { color: var(--dim); border-color: var(--dim); cursor: default; background: var(--bg); }
+select { padding: 5px 6px; min-width: 330px; border-width: 2px; }
+textarea { width: 100%; height: 420px; padding: 10px; border-width: 2px; resize: vertical; }
+input[type=checkbox] { accent-color: var(--fg); width: 20px; height: 20px; vertical-align: middle; }
+label { margin-right: 20px; white-space: nowrap; }
+.row { padding: 11px 0; border-bottom: 1px dotted #2a7d2a; }
+.row .name { display: inline-block; width: 250px; font-weight: bold; }
+.row .help { display: block; color: var(--dim); font-size: 16px; margin-top: 4px; }
+.lock { color: var(--warn); font-size: 14px; }
+pre { margin: 6px 0; white-space: pre-wrap; word-break: break-word; border: 1px solid var(--line); padding: 12px; border-width: 2px; }
+#msg { min-height: 28px; margin: 10px 0; font-weight: bold; }
+.hidden { display: none; }
+footer { margin-top: 36px; padding-top: 10px; border-top: 2px dashed var(--line); color: var(--dim); font-size: 16px; }
+footer a { color: var(--fg); }
+</style>
+</head>
+<body>
+<h1>SLUICE <span class="dim" id="ver"></span></h1>
+<div class="dim" id="folder"></div>
+<nav id="tabs"></nav>
+<div id="msg"></div>
+<div id="view"></div>
+<footer>Sluice - developed by {{DEVELOPER}}<br>
+<a href="{{LINKEDIN}}" target="_blank" rel="noopener noreferrer">LinkedIn</a> | <a href="{{GITHUB}}" target="_blank" rel="noopener noreferrer">GitHub</a><br>{{COPYRIGHT}}. MIT License.</footer>
+<script>
+"use strict";
+const TOKEN = new URLSearchParams(location.search).get("t") || "";
+let state = null, form = {}, rulesText = null;
+let tab = ["status", "settings", "rules", "cost"].includes(location.hash.slice(1)) ? location.hash.slice(1) : "status";
+
+function el(tag, attrs, ...kids) {
+  const node = document.createElement(tag);
+  for (const [key, value] of Object.entries(attrs || {})) {
+    if (key.startsWith("on")) node.addEventListener(key.slice(2), value);
+    else if (key === "class") node.className = value;
+    else if (value === true) node.setAttribute(key, "");
+    else if (value !== false && value != null) node.setAttribute(key, value);
+  }
+  for (const kid of kids.flat()) if (kid != null) node.append(kid.nodeType ? kid : document.createTextNode(String(kid)));
+  return node;
+}
+
+async function api(path, body) {
+  const response = await fetch(path, {
+    method: body === undefined ? "GET" : "POST",
+    headers: { "X-Sluice-Token": TOKEN, "Content-Type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error || response.statusText);
+  return data;
+}
+
+function say(text, kind) {
+  const box = document.getElementById("msg");
+  box.textContent = text ? "> " + text : "";
+  box.className = kind || "";
+}
+
+async function run(job) {
+  say("working...", "dim");
+  try { const result = await job(); say(result && result.message ? result.message : "", ""); return result; }
+  catch (error) { say("ERROR: " + error.message, "bad"); }
+}
+
+async function load() {
+  state = await api("/api/state");
+  document.getElementById("ver").textContent = state.version;
+  document.getElementById("folder").textContent = state.folder;
+  form = {};
+  rulesText = typeof state.rules === "string" ? state.rules : null;
+  draw();
+}
+
+function drawTabs() {
+  const tabs = document.getElementById("tabs");
+  tabs.replaceChildren();
+  const names = state.project && !state.error ? ["status", "settings", "rules", "cost"] : ["status"];
+  for (const name of names) {
+    tabs.append(el("button", { class: name === tab ? "on" : "", onclick: () => { tab = name; draw(); } }, "[ " + name.toUpperCase() + " ]"));
+  }
+  tabs.append(el("button", { onclick: quit }, "[ QUIT ]"));
+}
+
+function draw() {
+  drawTabs();
+  const view = document.getElementById("view");
+  view.replaceChildren();
+  ({ status: drawStatus, settings: drawSettings, rules: drawRules, cost: drawCost }[tab] || drawStatus)(view);
+}
+
+function drawStatus(view) {
+  if (!state.project) {
+    view.append(
+      el("div", { class: "bar warn" }, "No SLUICE.md found in this folder."),
+      el("p", {}, "Create one to start saving. It also writes the files Claude Code, Codex and Cursor read."),
+      el("button", { onclick: () => run(async () => { const r = await api("/api/create", {}); await load(); return r; }) }, "[ CREATE SLUICE.md HERE ]"));
+    return;
+  }
+  if (state.error) {
+    view.append(el("div", { class: "bar bad" }, "SLUICE.md has a problem: " + state.error),
+      el("p", { class: "dim" }, "Fix the file in your editor, then reload this page."));
+    return;
+  }
+  view.append(el("h2", {}, state.disabled ? "STATUS: OFF" : "STATUS: ON"));
+  const checks = state.checks || [];
+  for (const check of checks) {
+    view.append(el("div", {}, el("span", { class: check.ok ? "" : "bad" }, check.ok ? "[ OK  ] " : "[ FIX ] "), check.text,
+      check.ok ? null : el("span", { class: "dim" }, "  -> " + check.fix)));
+  }
+  if (checks.some((c) => !c.ok) && !state.disabled) {
+    view.append(el("p", {}, el("button", { onclick: () => run(async () => { const r = await api("/api/sync", {}); await load(); return r; }) }, "[ FIX NOW (SYNC) ]")));
+  }
+  if (state.savings) {
+    const s = state.savings;
+    const line = (x) => x.outputs_shortened + " outputs shortened, ~" + x.tokens_kept_out + " tokens kept out, at least $" + x.usd_at_least.toFixed(2);
+    view.append(el("h2", {}, "SAVED BY THE OUTPUT FILTER (30 DAYS)"),
+      el("div", {}, "this project: " + line(s.project)), el("div", {}, "all projects: " + line(s.all)),
+      el("div", { class: "dim" }, "Model and effort savings: see the COST tab, compare week by week."));
+  }
+  view.append(el("h2", {}, "SWITCH"),
+    state.disabled
+      ? el("button", { onclick: () => run(async () => { const r = await api("/api/toggle", { on: true }); await load(); return r; }) }, "[ TURN ON FOR THIS PROJECT ]")
+      : el("button", { onclick: () => {
+          if (confirm("Turn Sluice off for this project? Your original settings are restored. SLUICE.md is kept.")) run(async () => { const r = await api("/api/toggle", { on: false }); await load(); return r; });
+        } }, "[ TURN OFF FOR THIS PROJECT ]"));
+}
+
+const FIELDS = [
+  { key: "profile", name: "Profile", type: "select", help: "How hard Sluice saves. measure = only watch. safe = recommended. max = most aggressive." },
+  { key: "agents", name: "AI tools", type: "multi", help: "Which tools get generated files. Untick tools you do not use." },
+  { key: "model.default", name: "Starting model", type: "select", tiers: true, help: "Model every new session starts on. fast is cheapest, deep is priciest." },
+  { key: "model.allow", name: "Allowed models", type: "multi", tiers: true, lock: true, help: "Models you may switch to. Untick deep to block the priciest. Can only be tightened." },
+  { key: "model.effort", name: "Thinking effort", type: "select", help: "How hard the AI thinks by default. Lower is cheaper and faster." },
+  { key: "model.max_effort", name: "Effort limit", type: "select", lock: true, help: "Upper limit on thinking effort. max means no limit." },
+  { key: "model.subagents", name: "Helper agents", type: "select", tiers: true, help: "Model for search and exploring helpers. fast saves the most." },
+  { key: "output.voice", name: "Reply style", type: "select", help: "How short the AI's replies are. Code and errors are never changed." },
+  { key: "input.filter", name: "Shorten output", type: "bool", help: "Shorten noisy command output. Errors are always kept. Claude Code only." },
+  { key: "input.code_map", name: "Code map", type: "bool", help: "Keep .sluice/map.md so the AI finds code without searching." },
+  { key: "rules.auto_update", name: "Auto rules", type: "select", help: "off = never. suggest = AI proposes a rule line. edit = AI adds it itself." },
+  { key: "budget.report", name: "Cost report", type: "multi", help: "usd = dollars (API billing). quota = plan limit (subscriptions)." },
+];
+
+function current(key) { return key in form ? form[key] : state.settings[key]; }
+
+function setValue(key, value) {
+  const original = JSON.stringify(state.settings[key]);
+  if (JSON.stringify(value) === original) delete form[key]; else form[key] = value;
+  document.getElementById("saveBtn").disabled = Object.keys(form).length === 0 && !rulesDirty();
+}
+
+function tierLabel(tier) {
+  const model = state.modelNames && state.modelNames[tier];
+  return model ? tier + " (" + model + ")" : tier;
+}
+
+function drawSettings(view) {
+  view.append(el("div", { class: "dim" }, "Change values, then press SAVE. Items marked LOCK can only get stricter than your global settings."));
+  for (const field of FIELDS) {
+    const options = state.options[field.key] || [];
+    let control;
+    if (field.type === "select") {
+      control = el("select", { onchange: (e) => setValue(field.key, e.target.value) },
+        options.map((o) => el("option", { value: o, selected: current(field.key) === o }, field.tiers ? tierLabel(o) : o)));
+    } else if (field.type === "multi") {
+      control = el("span", {}, options.map((o) => el("label", {},
+        el("input", { type: "checkbox", checked: current(field.key).includes(o), onchange: () => {
+          const boxes = [...control.querySelectorAll("input")];
+          setValue(field.key, options.filter((_, i) => boxes[i].checked));
+        } }), " ", field.tiers ? tierLabel(o) : o)));
+    } else {
+      control = el("label", {}, el("input", { type: "checkbox", checked: current(field.key), onchange: (e) => setValue(field.key, e.target.checked) }), " on");
+    }
+    view.append(el("div", { class: "row" },
+      el("span", { class: "name" }, field.name, field.lock ? el("span", { class: "lock" }, " LOCK") : null), control,
+      el("span", { class: "help" }, field.help)));
+  }
+  view.append(saveBar());
+}
+
+function rulesDirty() { return rulesText !== null && rulesText !== state.rules; }
+
+function saveBar() {
+  return el("p", {}, el("button", { id: "saveBtn", disabled: Object.keys(form).length === 0 && !rulesDirty(), onclick: save }, "[ SAVE ]"),
+    el("button", { onclick: () => run(load) }, "[ RESET ]"));
+}
+
+async function save() {
+  const body = { changes: form };
+  if (rulesDirty()) body.rules = rulesText;
+  const result = await run(() => api("/api/save", body));
+  if (result) await load().then(() => result.message && say(result.message, result.message.includes("Note:") ? "warn" : ""));
+}
+
+function estimateTokens(text) {
+  return Math.ceil(text.replace(/<!--[\s\S]*?-->/g, "").trim().length / 4);
+}
+
+function drawRules(view) {
+  if (rulesText === null) { view.append(el("div", { class: "warn" }, "Could not read SLUICE.md.")); return; }
+  const budget = state.rulesBudget || 600;
+  const counter = el("div", {});
+  const refresh = () => {
+    const used = estimateTokens(rulesText);
+    counter.textContent = "~" + used + " tokens of " + budget + (used > budget ? "  OVER BUDGET: trim it" : "  ok");
+    counter.className = used > budget ? "warn" : "dim";
+  };
+  const area = el("textarea", { spellcheck: "false", oninput: (e) => {
+    rulesText = e.target.value; refresh();
+    document.getElementById("saveBtn").disabled = Object.keys(form).length === 0 && !rulesDirty();
+  } });
+  area.value = rulesText;
+  view.append(
+    el("div", { class: "dim" }, "Project rules the AI reads. The top of this file (between --- lines) holds settings; use the SETTINGS tab for those."),
+    el("div", { class: "dim" }, "Lines inside <!-- ... --> are notes for you and are never sent to the AI."),
+    area, counter, saveBar());
+  refresh();
+  document.getElementById("saveBtn").disabled = Object.keys(form).length === 0 && !rulesDirty();
+}
+
+function drawCost(view) {
+  const days = el("select", {}, [7, 30, 90].map((d) => el("option", { value: d, selected: d === 7 }, "last " + d + " days")));
+  const only = el("input", { type: "checkbox", checked: true });
+  const out = el("pre", { class: "hidden" });
+  const go = el("button", { onclick: async () => {
+    out.className = ""; out.textContent = "reading your Claude Code and Codex logs...";
+    try {
+      const result = await api("/api/audit?days=" + days.value + "&project=" + (only.checked ? "1" : "0"));
+      out.textContent = result.text; say("", "");
+    } catch (error) { out.textContent = ""; out.className = "hidden"; say("ERROR: " + error.message, "bad"); }
+  } }, "[ RUN REPORT ]");
+  view.append(el("div", { class: "dim" }, "Where your tokens and money went, with the top fixes. Reads local logs only."),
+    el("p", {}, days, " ", el("label", {}, only, " this project only"), go), out);
+}
+
+function quit() {
+  if (!confirm("Stop the Sluice page? Sluice itself keeps working in your AI tools.")) return;
+  api("/api/quit", {}).then((r) => { document.body.replaceChildren(el("p", {}, "> " + r.message)); }).catch(() => {});
+}
+
+load().catch((error) => say("ERROR: " + error.message, "bad"));
+</script>
+</body>
+</html>

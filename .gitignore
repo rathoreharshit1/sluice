@@ -1,0 +1,6 @@
+/sluice.exe
+*.exe
+SLUICE.local.md
+/dist/
+/.claude/
+/.sluice/
